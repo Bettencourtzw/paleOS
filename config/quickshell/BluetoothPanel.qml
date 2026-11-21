@@ -1,10 +1,34 @@
 import QtQuick
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Io
 
 Panel {
     id: p
     readonly property var ad: Bluetooth.defaultAdapter
+
+    // BlueZ rejects pairing ("Authentication Rejected") unless some client has registered a
+    // pairing agent, and Quickshell has none. Keep bluetoothctl alive as the default agent;
+    // NoInputNoOutput accepts the confirm-only pairing headphones and speakers use.
+    Process {
+        id: agent
+        command: ["bluetoothctl", "--agent", "NoInputNoOutput"]
+        stdinEnabled: true
+        running: true
+        onStarted: write("default-agent\n")
+        onExited: agentRestart.start()
+    }
+    Timer { id: agentRestart; interval: 5000; onTriggered: agent.running = true }
+
+    // Pairing alone doesn't bring up the audio profile: connect once pairing finishes.
+    property var pendingConnect: null
+    Connections {
+        target: p.pendingConnect
+        ignoreUnknownSignals: true
+        function onPairedChanged() { if (target.paired) { const d = target; p.pendingConnect = null; d.connect() } }
+        function onPairingChanged() { if (!target.pairing && !target.paired) p.pendingConnect = null }
+    }
+
     onOpenChanged: if (!open && ad && ad.discovering) ad.discovering = false   // scanning costs battery, can stutter audio
     readonly property var devs: ad ? ad.devices.values
         .filter(d => d.paired || d.connected || ad.discovering)
@@ -34,7 +58,7 @@ Panel {
                 onClicked: {
                     if (modelData.connected) modelData.disconnect()
                     else if (modelData.paired) modelData.connect()
-                    else { modelData.trusted = true; modelData.pair() }
+                    else { modelData.trusted = true; p.pendingConnect = modelData; modelData.pair() }
                 }
             }
         }
