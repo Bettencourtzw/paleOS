@@ -52,15 +52,40 @@ o.bind("SUPER + T", "Toggle window floating/tiling", hl.dsp.window.float({ actio
 o.bind("SUPER + F", "Full screen", hl.dsp.window.fullscreen({ mode = "fullscreen" }))
 o.bind("SUPER + ALT + F", "Full width", hl.dsp.window.fullscreen({ mode = "maximized" }))
 
-o.bind("SUPER + LEFT", "Focus on left window", hl.dsp.focus({ direction = "l" }))
-o.bind("SUPER + RIGHT", "Focus on right window", hl.dsp.focus({ direction = "r" }))
-o.bind("SUPER + UP", "Focus on above window", hl.dsp.focus({ direction = "u" }))
-o.bind("SUPER + DOWN", "Focus on below window", hl.dsp.focus({ direction = "d" }))
+o.bind("SUPER + LEFT", "Focus on left window (or the screen there)", hl.dsp.focus({ direction = "l" }))
+o.bind("SUPER + RIGHT", "Focus on right window (or the screen there)", hl.dsp.focus({ direction = "r" }))
+o.bind("SUPER + UP", "Focus on above window (or the screen there)", hl.dsp.focus({ direction = "u" }))
+o.bind("SUPER + DOWN", "Focus on below window (or the screen there)", hl.dsp.focus({ direction = "d" }))
 
-o.bind("SUPER + SHIFT + LEFT", "Swap window to the left", hl.dsp.window.swap({ direction = "l" }))
-o.bind("SUPER + SHIFT + RIGHT", "Swap window to the right", hl.dsp.window.swap({ direction = "r" }))
-o.bind("SUPER + SHIFT + UP", "Swap window up", hl.dsp.window.swap({ direction = "u" }))
-o.bind("SUPER + SHIFT + DOWN", "Swap window down", hl.dsp.window.swap({ direction = "d" }))
+-- SUPER + arrow at the edge of a screen jumps to the screen on that side (as it is, its workspace
+-- unchanged); SUPER + SHIFT + arrow swaps with the window on that side, or, when there is none,
+-- carries the window over to the screen on that side.
+local function window_towards(dir)
+  local w = hl.get_active_window()
+  if not w or not w.workspace then return false end
+  local ax, ay, aw, ah = w.at.x, w.at.y, w.size.x, w.size.y
+  for _, o in ipairs(hl.get_workspace_windows(w.workspace) or {}) do
+    if o.address ~= w.address and o.mapped ~= false and not o.hidden and o.floating == w.floating then
+      local ox, oy, ow, oh = o.at.x, o.at.y, o.size.x, o.size.y
+      local beside, stacked = oy < ay + ah and ay < oy + oh, ox < ax + aw and ax < ox + ow
+      if (dir == "l" and beside and ox + ow <= ax + 1) or (dir == "r" and beside and ox >= ax + aw - 1)
+        or (dir == "u" and stacked and oy + oh <= ay + 1) or (dir == "d" and stacked and oy >= ay + ah - 1) then
+        return true
+      end
+    end
+  end
+  return false
+end
+local function swap_or_cross(dir)
+  return function()
+    if window_towards(dir) then hl.dispatch(hl.dsp.window.swap({ direction = dir }))
+    else hl.dispatch(hl.dsp.window.move({ direction = dir })) end
+  end
+end
+o.bind("SUPER + SHIFT + LEFT", "Swap window to the left (or move it to the screen there)", swap_or_cross("l"))
+o.bind("SUPER + SHIFT + RIGHT", "Swap window to the right (or move it to the screen there)", swap_or_cross("r"))
+o.bind("SUPER + SHIFT + UP", "Swap window up (or move it to the screen there)", swap_or_cross("u"))
+o.bind("SUPER + SHIFT + DOWN", "Swap window down (or move it to the screen there)", swap_or_cross("d"))
 
 o.bind("ALT + TAB", "Focus on next window", hl.dsp.window.cycle_next())
 o.bind("ALT + SHIFT + TAB", "Focus on previous window", hl.dsp.window.cycle_next({ next = false }))
@@ -155,7 +180,7 @@ o.bind("SUPER + SHIFT + ALT + COMMA", "Restore last notification", "makoctl rest
 o.bind("SUPER + CTRL + I", "Toggle locking on idle", "~/.local/bin/toggle-idle")
 o.bind("SUPER + CTRL + N", "Toggle nightlight", "~/.local/bin/toggle-nightlight")
 o.bind("SUPER + CTRL + ALT + T", "Show time", "notify-send -u low \"$(date +'%A %H:%M — %d %B')\"")
-o.bind("SUPER + CTRL + L", "Lock system", "pidof hyprlock || hyprlock")
+o.bind("SUPER + CTRL + L", "Lock system", "qs ipc call screensaver stop; pidof hyprlock || hyprlock")
 
 o.bind("PRINT", "Screenshot (edit)", "~/.local/bin/screenshot edit")
 o.bind("SUPER + SHIFT + S", "Screenshot to clipboard", "~/.local/bin/screenshot")

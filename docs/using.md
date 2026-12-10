@@ -78,9 +78,9 @@ network, sound, display. Each icon opens a small panel; click outside it or pres
 | Panel | What's in it |
 |---|---|
 | Sound | Volume, mute, output device, microphone level and input device |
-| Network | Ethernet/Wi-Fi status, Wi-Fi networks (with password entry), speed test |
+| Network | Ethernet/Wi-Fi status, Wi-Fi networks (with password entry), speed test (opens a floating window with a live gauge; also `qs ipc call speedtest open`) |
 | Bluetooth | On/off, paired devices, scan for new ones |
-| Display | With several monitors: a map of how they sit (drag one to move it, it snaps edge to edge; click one to pick it), Extend / Mirror / Only one, and per screen on/off and mirroring; every screen shows its number while the panel is open. For the picked monitor: resolution and refresh rate (dropdowns with your monitor's supported modes), scale (every sharp scale your monitor supports, applied when you let go), rotation, HDR (only on monitors that support it), night light, the settings file |
+| Display | With several monitors: a map of how they sit (drag one to move it, it snaps edge to edge; click one to pick it), Extend / Mirror / Only one; every screen shows its number while the panel is open. For the picked monitor: resolution and refresh rate (dropdowns with your monitor's supported modes), scale (every sharp scale your monitor supports, applied when you let go), rotation, HDR (only on monitors that support it), night light, the settings file |
 
 ## Keys
 
@@ -97,7 +97,8 @@ network, sound, display. Each icon opens a small panel; click outside it or pres
 | `SUPER + L` | Switch layout: tiling ↔ master (one big window + a stack) |
 | `SUPER + 1 … 0` | Switch workspace on the screen you're on. Every screen has its own 1–10 (1–5 always in its bar) |
 | `SUPER + SHIFT + 1 … 0` | Move window to workspace |
-| `SUPER + arrows` | Move focus |
+| `SUPER + arrows` | Move focus; at the edge of a screen, to the screen on that side (as placed in the Display panel) |
+| `SUPER + SHIFT + arrows` | Swap with the window on that side; with none there, move the window to the screen on that side |
 | `SUPER + O` | Jump to the next monitor (each keeps its own workspace) |
 | `SUPER + SHIFT + O` | Move window to the next monitor |
 | `ALT + TAB` | Next window |
@@ -113,6 +114,6 @@ network, sound, display. Each icon opens a small panel; click outside it or pres
 By default the screensaver starts after 5 minutes (an animated Arch logo) and the screen locks after 10.
 Change the timings in Power settings, or toggle idle locking with `SUPER + CTRL + I`.
 
-Display changes are previews: choose **Keep display settings** within 20 seconds or the previous monitor configuration is restored, even if the panel closes. HDR is offered only when the monitor reports HDR metadata. From a terminal, use `display confirm` or `display revert`; `display -o NAME ...` changes another monitor than the focused one, and `display --help` lists every command. If another process edits the monitor file during a preview, the saved original remains in `~/.config/hypr/monitors.lua.pending` for manual recovery instead of overwriting those edits.
+Display changes are previews: a **Keep these display settings?** dialog appears in the middle of every screen; choose **Keep changes** (or Enter) within 20 seconds or the previous monitor configuration is restored, even if the panel closes. HDR is offered only when the monitor reports HDR metadata. From a terminal, use `display confirm` or `display revert`; `display -o NAME ...` changes another monitor than the focused one, and `display --help` lists every command. If another process edits the monitor file during a preview, the saved original remains in `~/.config/hypr/monitors.lua.pending` for manual recovery instead of overwriting those edits.
 
 Steam setup selects both 64-bit and 32-bit Vulkan drivers for detected AMD/Intel GPUs. NVIDIA variants require matching driver libraries; unsupported or incomplete setups stop with instructions instead of choosing a conflicting provider. These checks do not replace testing on your physical GPU.

@@ -87,7 +87,7 @@ system)
                       exit; }
   case "$pick" in
     "Power settings") panel power ;;
-    "Lock") run "pidof hyprlock || hyprlock" ;; "Suspend") run "systemctl suspend" ;;
+    "Lock") run "qs ipc call screensaver stop; pidof hyprlock || hyprlock" ;; "Suspend") run "systemctl suspend" ;;
     "Log out") run "hyprctl dispatch 'hl.dsp.exit()'" ;;
     "Restart") run "systemctl reboot" ;; "Shut down") run "systemctl poweroff" ;;
     "Power mode") echo "GOTO:power-mode" ;;

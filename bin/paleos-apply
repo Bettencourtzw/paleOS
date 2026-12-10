@@ -24,8 +24,8 @@ hypr_changed = write_if_changed(H("~/.config/hypr/paleos.lua"),
 if hypr_changed:
     subprocess.run(["hyprctl", "reload"], capture_output=True)
 
-# idle: screensaver + lock
-idle = "general {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n}\n"
+# idle: screensaver + lock (locking ends the screensaver, so it is not still there after unlocking)
+idle = "general {\n    lock_cmd = qs ipc call screensaver stop; pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n}\n"
 if S["screensaverMinutes"] > 0:
     idle += f"\nlistener {{\n    timeout = {S['screensaverMinutes'] * 60}\n    on-timeout = ~/.local/bin/screensaver\n}}\n"
 if S["lockMinutes"] > 0:

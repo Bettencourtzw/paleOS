@@ -1,12 +1,84 @@
-#!/usr/bin/env bash
-# Network speed test against Cloudflare. Prints "ping <ms>", "down <Mbps>", "up <Mbps>" (or "error <msg>").
-url=https://speed.cloudflare.com
-ping=$(curl -fsS -o /dev/null -w '%{time_connect}' --max-time 5 "$url/__down?bytes=0") || { echo "error offline"; exit 1; }
-echo "ping $(awk -v t="$ping" 'BEGIN{printf "%.0f", t*1000}')"
-# 4 parallel downloads; count the bytes that really arrived
-t0=$(date +%s%N)
-bytes=$(for i in 1 2 3 4; do curl -s -o /dev/null -w '%{size_download}\n' --max-time 15 "$url/__down?bytes=50000000" & done; wait)
-us=$(( ($(date +%s%N) - t0) / 1000 ))
-echo "down $(awk -v u="$us" '{b += $1} END {printf "%.0f", b*8/u}' <<<"$bytes")"
-up=$(head -c 25000000 /dev/urandom | curl -s -o /dev/null -w '%{speed_upload}' --max-time 15 -X POST --data-binary @- "$url/__up")
-echo "up $(awk -v s="$up" 'BEGIN{printf "%.0f", s*8/1000000}')"
+#!/usr/bin/env python3
+"""speedtest — network speed test against Cloudflare (speed.cloudflare.com), used by the speed test window.
+
+Prints one line per event, as it happens:
+  server <code> <country>   the Cloudflare location answering (e.g. "server LIS PT")
+  ping <ms> <jitter ms>     median round trip of 10 small requests, and how much it varies
+  live down|up <Mbps>       current speed, ~5 times a second while measuring
+  down <Mbps> / up <Mbps>   result of each part
+  error <message>
+"""
+import http.client, os, statistics, sys, threading, time
+
+HOST = "speed.cloudflare.com"
+SECONDS = 8            # per direction
+STREAMS = 4            # parallel connections, like a browser test
+HEADERS = {"User-Agent": "Mozilla/5.0 (paleOS speedtest)"}
+
+def say(*words): print(*words, flush=True)
+
+def conn(): return http.client.HTTPSConnection(HOST, timeout=10)
+
+def server():
+    c = conn(); c.request("GET", "/cdn-cgi/trace", headers=HEADERS)
+    info = dict(l.split("=", 1) for l in c.getresponse().read().decode().splitlines() if "=" in l)
+    say("server", info.get("colo", "?"), info.get("loc", "?"))
+
+def ping():
+    c = conn(); times = []
+    for i in range(11):
+        t = time.perf_counter()
+        c.request("GET", "/__down?bytes=0", headers=HEADERS); c.getresponse().read()
+        if i: times.append((time.perf_counter() - t) * 1000)       # the first one also sets up the connection
+    jitter = statistics.mean(abs(a - b) for a, b in zip(times, times[1:]))
+    say("ping", round(statistics.median(times)), round(jitter, 1))
+
+def measure(kind, work):
+    total, lock, stop, start = [0], threading.Lock(), threading.Event(), time.perf_counter()
+    def add(n):
+        with lock: total[0] += n
+    threads = [threading.Thread(target=work, args=(add, stop), daemon=True) for _ in range(STREAMS)]
+    for t in threads: t.start()
+    window = [(start, 0)]               # live speed over the last second, so the gauge follows changes
+    while time.perf_counter() - start < SECONDS:
+        time.sleep(0.2)
+        now = time.perf_counter()
+        with lock: n = total[0]
+        window = [w for w in window if now - w[0] <= 1.0] + [(now, n)]
+        t0, n0 = window[0]
+        if now > t0: say("live", kind, round((n - n0) * 8 / (now - t0) / 1e6, 1))
+    stop.set()
+    elapsed = time.perf_counter() - start
+    with lock: n = total[0]
+    say(kind, round(n * 8 / elapsed / 1e6, 1))
+
+def download(add, stop):
+    while not stop.is_set():
+        try:
+            c = conn(); c.request("GET", "/__down?bytes=50000000", headers=HEADERS); r = c.getresponse()
+            while not stop.is_set() and (chunk := r.read(65536)): add(len(chunk))
+            c.close()
+        except OSError: time.sleep(0.2)
+
+BLOCK = os.urandom(65536)
+def upload(add, stop):
+    size = 20_000_000
+    def body():
+        sent = 0
+        while sent < size and not stop.is_set():
+            yield BLOCK; sent += len(BLOCK); add(len(BLOCK))
+    while not stop.is_set():
+        try:
+            c = conn()
+            c.request("POST", "/__up", body=body(), headers={**HEADERS, "Content-Length": str(size // len(BLOCK) * len(BLOCK) + len(BLOCK)),
+                                                              "Content-Type": "application/octet-stream"})
+            c.getresponse().read(); c.close()
+        except (OSError, http.client.HTTPException): pass
+
+if __name__ == "__main__":
+    try:
+        server(); ping()
+    except OSError:
+        say("error offline"); sys.exit(1)
+    measure("down", download)
+    measure("up", upload)

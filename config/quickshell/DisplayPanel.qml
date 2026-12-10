@@ -5,7 +5,7 @@ import Quickshell.Hyprland
 
 // Display panel. With more than one monitor: a map of how they sit next to each other (drag to move,
 // click to pick), quick layouts (extend / mirror / only one), and every setting below is for the picked
-// monitor: on/off, mirror, resolution, refresh rate, scale, rotation, HDR. Uses ~/.local/bin/display.
+// monitor: resolution, refresh rate, scale, rotation, HDR. Uses ~/.local/bin/display.
 // While it's open every screen shows its number (DisplayBadges.qml), so the map is easy to match up.
 Panel {
     id: p
@@ -68,10 +68,7 @@ Panel {
     Timer { id: settle; interval: 600; onTriggered: p.refresh() }
     function setMode(resolution, hz) { p.run(["set", "mode", resolution + "@" + hz]) }
 
-    Timer { interval: 1000; repeat: true; running: p.open && p.mon && p.mon.confirmSeconds > 0; onTriggered: p.refresh() }
-    Heading { visible: p.mon && p.mon.confirmSeconds > 0; text: "KEEP THESE SETTINGS?"; value: p.mon ? p.mon.confirmSeconds + " s" : "" }
-    Entry { visible: p.mon && p.mon.confirmSeconds > 0; text: "Keep display settings"; onClicked: p.run(["confirm"], true) }
-    Entry { visible: p.mon && p.mon.confirmSeconds > 0; text: "Revert now"; onClicked: p.run(["revert"], true) }
+    // "Keep these settings?" is its own dialog in the middle of every screen: DisplayConfirm.qml
 
     // ---- several monitors ----
     Heading { visible: p.multi; text: "ARRANGEMENT"; value: "drag · arrows · shift = free" }
@@ -88,21 +85,6 @@ Panel {
                   { label: "Only " + (p.mon ? p.number(p.mon.name) : ""), value: "only" }]
         current: p.onCount > 1 ? "extend" : p.monitors.some(m => m.mirrorOf) ? "mirror" : p.onCount === 1 && p.monitors.some(m => !m.enabled) ? "only" : ""
         onPicked: v => p.run(["layout", v])
-    }
-
-    Heading { visible: p.multi; text: p.mon ? "SCREEN " + p.number(p.mon.name) + " · " + p.mon.name : "SCREEN" }
-    Switcher {
-        visible: p.multi
-        text: "Use this screen"
-        checked: p.selOn
-        onToggled: p.run(["set", "enabled", p.selOn ? "off" : "on"])
-    }
-    Dropdown {
-        visible: p.multi && p.selOn
-        readonly property var others: p.monitors.filter(m => p.mon && m.name !== p.mon.name && m.enabled && !m.mirrorOf)
-        model: ["Its own part of the desktop"].concat(others.map(m => "Same picture as " + m.number + " · " + m.label))
-        currentIndex: p.selMirror ? 1 + others.findIndex(m => m.name === p.mon.mirrorOf) : 0
-        onActivated: i => p.run(["set", "mirror", i === 0 ? "none" : others[i - 1].name])
     }
 
     // ---- the picked monitor ----

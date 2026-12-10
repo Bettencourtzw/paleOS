@@ -11,6 +11,7 @@ PanelWindow {
     required property int glyph
     property bool open: false
     signal closeRequested()
+    property var grabWith: []          // other windows that count as "inside" (clicking them keeps the panel open)
     default property alias content: body.data
 
     visible: open
@@ -26,7 +27,7 @@ PanelWindow {
     WlrLayershell.namespace: "bar-popup"
     WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
-    HyprlandFocusGrab { active: win.open; windows: [ win ]; onCleared: win.closeRequested() }
+    HyprlandFocusGrab { active: win.open; windows: [ win ].concat(win.grabWith); onCleared: win.closeRequested() }
 
     // never taller than the screen: a long panel scrolls
     readonly property real maxCardHeight: (screen ? screen.height : 1080) - 46 - 20

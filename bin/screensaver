@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
 # Screensaver (started by hypridle or from the menu). It's a screen overlay in the paleOS shell
 # (config/quickshell/Screensaver.qml), so it never changes any window's fullscreen state.
+# Not while the lock screen is up: it would sit behind it and still be there after unlocking.
+pidof -q hyprlock && exit 0
 exec qs ipc call screensaver start

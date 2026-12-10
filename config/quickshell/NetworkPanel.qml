@@ -12,21 +12,6 @@ Panel {
     readonly property var nets: wifi ? wifi.networks.values.slice().sort((a, b) => b.signalStrength - a.signalStrength) : []
     readonly property var current: wifi ? (wifi.networks.values.find(n => n.connected) || null) : null
     property var asking: null   // network waiting for a password
-    property string ping: "–"
-    property string down: "–"
-    property string up: "–"
-    Process {
-        id: speed
-        command: ["bash", "-c", "~/.local/bin/speedtest"]
-        stdout: SplitParser { onRead: line => {
-            const [k, v] = line.split(" ")
-            if (k === "ping") p.ping = v + " ms"
-            if (k === "down") { p.down = v + " Mbps"; p.up = "…" }
-            if (k === "up") p.up = v + " Mbps"
-            if (k === "error") { p.ping = "offline"; p.down = "–"; p.up = "–" }
-        } }
-    }
-    function runSpeed() { if (speed.running) return; p.ping = "…"; p.down = "…"; p.up = "–"; speed.running = true }
 
     title: "Network"
     glyph: wired && wired.connected ? 0xF0200 : current ? 0xF0928 : 0xF092E
@@ -118,18 +103,9 @@ Panel {
         Keys.onEscapePressed: p.asking = null
     }
 
-    Heading { text: "SPEED TEST"; value: speed.running ? "Testing…" : "" }
-    Row {
-        width: parent.width
-        Repeater {
-            model: [ { k: "PING", v: p.ping }, { k: "DOWNLOAD", v: p.down }, { k: "UPLOAD", v: p.up } ]
-            delegate: Column {
-                required property var modelData
-                width: parent.width / 3; spacing: 2
-                Text { text: modelData.v; color: Theme.fg; font.family: Theme.font; font.pixelSize: 16; font.bold: true }
-                Text { text: modelData.k; color: Theme.dim; font.family: Theme.font; font.pixelSize: 9; font.letterSpacing: 1 }
-            }
-        }
+    Heading { text: "SPEED TEST" }
+    Entry {
+        glyph: 0xF04C5; text: "Test my connection speed"
+        onClicked: Quickshell.execDetached(["qs", "ipc", "call", "speedtest", "open"])
     }
-    Entry { glyph: 0xF04C5; text: speed.running ? "Running…" : "Run speed test"; onClicked: p.runSpeed() }
 }

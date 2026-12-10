@@ -26,7 +26,9 @@ ShellRoot {
     SoundPanel     { open: shell.current === "sound";     onCloseRequested: shell.close() }
     BluetoothPanel { open: shell.current === "bluetooth"; onCloseRequested: shell.close() }
     NetworkPanel   { open: shell.current === "network";   onCloseRequested: shell.close() }
-    DisplayPanel   { id: display; open: shell.current === "display"; onCloseRequested: shell.close() }
+    DisplayConfirm { id: confirm; onFinished: if (display.open) display.refresh() }
+    DisplayPanel   { id: display; open: shell.current === "display"; grabWith: confirm.windows; onCloseRequested: shell.close() }
+    SpeedTest      { id: speedtest }
     DisplayBadges  { shown: shell.current === "display" && display.multi; monitors: display.monitors; selected: display.mon ? display.mon.name : "" }
     PowerPanel     { open: shell.current === "power";     onCloseRequested: shell.close() }
 
@@ -34,6 +36,11 @@ ShellRoot {
         target: "panel"
         function toggle(name: string): void { shell.toggle(name) }
         function close(): void { shell.close() }
+    }
+    IpcHandler {
+        target: "speedtest"
+        function open(): void { shell.close(); speedtest.show() }
+        function close(): void { speedtest.close() }
     }
     IpcHandler {
         target: "customize"
