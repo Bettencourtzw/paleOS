@@ -67,6 +67,44 @@ end
 new_monitors()
 hl.on("monitor.added", new_monitors)
 
+---- WORKSPACES PER MONITOR ----
+-- Every screen has its own workspaces 1-10 (1-5 always in its bar): one screen can be on its 1 while
+-- another is on its own 1. Hyprland numbers workspaces across all screens, so each screen gets its own
+-- range behind the scenes: screen 1 uses 1-10, screen 2 uses 11-20, screen 3 21-30; the bar shows them
+-- as 1-10 and SUPER + number goes to that workspace on the screen you're on. Screens are numbered like
+-- in the Display panel (built-in screen first, then by connector), so moving them around keeps them.
+local function screens()
+    local mons = {}
+    for _, m in ipairs(hl.get_monitors({ all = true }) or {}) do
+        if m.name ~= "FALLBACK" and not m.name:match("^HEADLESS") then mons[#mons + 1] = m end
+    end
+    local function builtin(m) return m.name:match("^eDP") or m.name:match("^LVDS") or m.name:match("^DSI") end
+    table.sort(mons, function(a, b)
+        if (builtin(a) and 1 or 0) ~= (builtin(b) and 1 or 0) then return builtin(a) ~= nil end
+        return a.name < b.name
+    end)
+    return mons
+end
+-- the real workspace behind workspace n (1-10) of a screen (the focused one when none is given)
+function paleos_workspace(n, monitor)
+    monitor = monitor or hl.get_active_monitor()
+    for i, m in ipairs(screens()) do
+        if monitor and m.name == monitor.name then return tostring((i - 1) * 10 + n) end
+    end
+    return tostring(n)
+end
+for i, m in ipairs(screens()) do
+    if m.enabled ~= false and not m.is_mirror then
+        for n = 1, 10 do
+            hl.workspace_rule({ workspace = tostring((i - 1) * 10 + n), monitor = m.name, default = n == 1, persistent = n <= 5 })
+        end
+    end
+end
+-- a screen plugged in or out needs a fresh set of rules: reload the config (monitors themselves are left alone)
+local function relayout() hl.timer(function() hl.exec_cmd("hyprctl reload config-only") end, { timeout = 300, type = "oneshot" }) end
+hl.on("monitor.added", relayout)
+hl.on("monitor.removed", relayout)
+
 ---- AUTOSTART ----
 -- waybar, hypridle and the paleOS shell (panels + password dialog) run as systemd user services so
 -- they restart if they crash; these small helpers just start with the session.

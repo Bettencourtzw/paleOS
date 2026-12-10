@@ -106,22 +106,30 @@ o.bind("SUPER + ALT + SHIFT + TAB", "Previous window in group", hl.dsp.group.pre
 o.bind("SUPER + CTRL + LEFT", "Move grouped window focus left", hl.dsp.group.prev())
 o.bind("SUPER + CTRL + RIGHT", "Move grouped window focus right", hl.dsp.group.next())
 
+---- MONITORS -----------------------------------------------------------------
+-- Every screen has its own workspaces (see hyprland.lua); O jumps to the next screen, as it is.
+o.bind("SUPER + O", "Focus next monitor", hl.dsp.focus({ monitor = "+1" }))
+o.bind("SUPER + SHIFT + O", "Move window to next monitor", hl.dsp.window.move({ monitor = "+1" }))
+o.bind("SUPER + CTRL + D", "Display controls", "qs ipc call panel toggle display")
+
 ---- WORKSPACES ---------------------------------------------------------------
--- code:10..19 are the 1..0 number-row keys, independent of keyboard layout
+-- code:10..19 are the 1..0 number-row keys, independent of keyboard layout.
+-- Each screen has its own 1..10: these go to that workspace on the screen you're on.
+local ws = paleos_workspace or function(n) return tostring(n) end
 for workspace = 1, 10 do
   local key = "code:" .. tostring(workspace + 9)
-  o.bind("SUPER + " .. key, "Switch to workspace " .. workspace, hl.dsp.focus({ workspace = tostring(workspace) }))
-  o.bind("SUPER + SHIFT + " .. key, "Move window to workspace " .. workspace, hl.dsp.window.move({ workspace = tostring(workspace) }))
-  o.bind("SUPER + SHIFT + ALT + " .. key, "Move window silently to workspace " .. workspace, hl.dsp.window.move({ workspace = tostring(workspace), follow = false }))
+  o.bind("SUPER + " .. key, "Switch to workspace " .. workspace, function() hl.dispatch(hl.dsp.focus({ workspace = ws(workspace) })) end)
+  o.bind("SUPER + SHIFT + " .. key, "Move window to workspace " .. workspace, function() hl.dispatch(hl.dsp.window.move({ workspace = ws(workspace) })) end)
+  o.bind("SUPER + SHIFT + ALT + " .. key, "Move window silently to workspace " .. workspace, function() hl.dispatch(hl.dsp.window.move({ workspace = ws(workspace), follow = false })) end)
 end
 
 o.bind("SUPER + S", "Toggle scratchpad", hl.dsp.workspace.toggle_special("scratchpad"))
 o.bind("SUPER + ALT + S", "Move window to scratchpad", hl.dsp.window.move({ workspace = "special:scratchpad", follow = false }))
-o.bind("SUPER + TAB", "Next workspace", hl.dsp.focus({ workspace = "e+1" }))
-o.bind("SUPER + SHIFT + TAB", "Previous workspace", hl.dsp.focus({ workspace = "e-1" }))
+o.bind("SUPER + TAB", "Next workspace", hl.dsp.focus({ workspace = "m+1" }))
+o.bind("SUPER + SHIFT + TAB", "Previous workspace", hl.dsp.focus({ workspace = "m-1" }))
 o.bind("SUPER + CTRL + TAB", "Former workspace", hl.dsp.focus({ workspace = "previous" }))
-o.bind("SUPER + mouse_down", "Scroll active workspace forward", hl.dsp.focus({ workspace = "e+1" }))
-o.bind("SUPER + mouse_up", "Scroll active workspace backward", hl.dsp.focus({ workspace = "e-1" }))
+o.bind("SUPER + mouse_down", "Scroll active workspace forward", hl.dsp.focus({ workspace = "m+1" }))
+o.bind("SUPER + mouse_up", "Scroll active workspace backward", hl.dsp.focus({ workspace = "m-1" }))
 
 ---- CLIPBOARD ----------------------------------------------------------------
 local function send_shortcut_once(mods, key)

@@ -34,6 +34,8 @@ window#waybar { background: transparent; color: @fg; }
   border-radius: 9px;
 }
 #workspaces button:hover  { color: @fg; background: @bg-alt; }
+/* on screen but the other monitor has the focus: same shape, quieter */
+#workspaces button.visible { color: @fg; background: @bg-alt; padding: 0 16px; }
 #workspaces button.active { color: @on-accent; background: @accent; padding: 0 16px; }
 #workspaces button.urgent { color: @red; }
 

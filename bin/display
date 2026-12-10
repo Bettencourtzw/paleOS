@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""display — read and change settings of the focused monitor (used by the menu and Display panel).
+"""display — read and change monitor settings (used by the menu and Display panel).
 
+  display [-o NAME] ...     act on monitor NAME (e.g. HDMI-A-1) instead of the focused one
+  display list              every connected monitor, its place in the layout, on/off, mirror (JSON)
   display info              name, resolution, refresh, scale (JSON)
   display rates             refresh rates for the current resolution, e.g. 260, 240, 60
   display modes             every supported resolution with its refresh rates (JSON)
@@ -9,6 +11,14 @@
   display set scale S       e.g. 1.25
   display set hdr on|off    HDR always on (10-bit) or always off
   display set sdr NITS      brightness of normal (SDR) content while HDR is on, 80-400
+  display set position XxY  where the monitor sits in the layout (logical pixels)
+  display set rotation R    0, 90, 180 or 270 degrees
+  display set enabled on|off  turn a monitor on or off (the last one stays on)
+  display set mirror NAME|none  show the same picture as monitor NAME
+  display arrange NAME=XxY ...  move several monitors at once
+  display layout extend|mirror|only   one desktop across all, all show this one, or only this one
+
+Changing the size of a monitor (mode, scale, rotation) moves its neighbours so they keep touching.
 
 Settings are saved per monitor in ~/.config/hypr/monitors.lua, one line per output.
 """
@@ -32,9 +42,25 @@ def revert(token=None, reload=True):
     os.unlink(PENDING)
     if reload: subprocess.run(["hyprctl", "reload"], capture_output=True)
 
-def focused():
-    mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
-    return next((m for m in mons if m.get("focused")), mons[0])
+def monitors():
+    mons = json.loads(subprocess.run(["hyprctl", "monitors", "all", "-j"], capture_output=True, text=True).stdout)
+    real = [m for m in mons if m.get("name") != "FALLBACK" and not str(m.get("name", "")).startswith("HEADLESS")]
+    return real or mons
+
+def pick(mons, name=None):
+    if name:
+        m = next((m for m in mons if m.get("name") == name), None)
+        if not m: sys.exit(f"No monitor named {name}")
+        return m
+    return next((m for m in mons if m.get("focused")), None) or next((m for m in mons if not m.get("disabled")), mons[0])
+
+def mirror_of(m, mons):          # hyprctl reports the mirrored monitor by name or id; "none" when not mirroring
+    v = m.get("mirrorOf", "none")
+    if v in (None, "", "none", -1, "-1"): return None
+    return next((o["name"] for o in mons if str(o.get("id")) == str(v) or o.get("name") == v), None)
+
+def shown(m, mons):              # has its own place in the layout: on, and not a copy of another monitor
+    return not m.get("disabled") and not mirror_of(m, mons)
 
 def rates(m):
     res = f'{m["width"]}x{m["height"]}@'
@@ -68,13 +94,14 @@ def mask(text):   # blank out comments and strings so the patterns below only se
                          if t.group().startswith(("--", '[', '"', "'")) and len(t.group()) > 1 else t.group(), text)
 
 def lua(value):
+    if isinstance(value, bool): return "true" if value else "false"
     return json.dumps(value, ensure_ascii=False) if isinstance(value, str) else str(value)
 
-def save(m, changes):
-    text = open(FILE).read() if os.path.exists(FILE) else ""
-    pat = re.compile(r'\bhl\.monitor\s*\(\s*\{.*?}\s*\)', re.S)
+MONITOR = re.compile(r'\bhl\.monitor\s*\(\s*\{.*?}\s*\)', re.S)
+
+def rule(text, m):               # the hl.monitor(...) line for m, or None; exits when it can't tell safely
     masked = mask(text)
-    entries = [(entry, fields(text[entry.start():entry.end()]).get("output")) for entry in pat.finditer(masked)]
+    entries = [(entry, fields(text[entry.start():entry.end()]).get("output")) for entry in MONITOR.finditer(masked)]
     if len(re.findall(r'\bhl\.monitor\s*\(', masked)) != len(entries):
         sys.exit(f"Cannot safely identify the monitor in {FILE}; edit it manually.")
     def matches(output):
@@ -86,7 +113,26 @@ def save(m, changes):
             m.get("description", "").startswith(selector[5:]) and bool(selector[5:]))
     matched = [entry for entry, output in entries if matches(output)]
     if len(matched) > 1: sys.exit("Multiple monitor rules match; edit monitors.lua manually.")
-    old = matched[0] if matched else None
+    if not matched and any(not output or output[1] not in (",", "}") or not output[0].group().startswith(('"', "'")) for _, output in entries):
+        sys.exit(f"Cannot safely identify the monitor in {FILE}; edit it manually.")
+    return matched[0] if matched else None
+
+def saved(text, m):              # plain values saved for m: {"mode": "1920x1080@60", "disabled": True, ...}
+    old = rule(text, m)
+    if not old: return {}
+    out = {}
+    for key, (token, after) in fields(text[old.start():old.end()]).items():
+        t = token.group()
+        if after not in (",", "}"): continue
+        if t.startswith(('"', "'")): out[key] = t[1:-1]
+        elif t in ("true", "false"): out[key] = t == "true"
+        else:
+            try: out[key] = float(t)
+            except ValueError: pass
+    return out
+
+def edit(text, m, changes):      # a value of None removes that setting
+    old = rule(text, m)
     if old:
         line = text[old.start():old.end()]
         for key, value in changes.items():
@@ -94,19 +140,34 @@ def save(m, changes):
                 if current[1] not in (",", "}"):
                     sys.exit(f"Cannot safely edit {key} in {FILE}; edit the expression manually.")
                 token = current[0]
-                line = line[:token.start()] + lua(value) + line[token.end():]
-            else:
+                if value is None:    # drop `key = value,` with the space before it (and its line, if it had one)
+                    start = max(t.start() for t in LUA_TOKEN.finditer(mask(line)) if t.start() < token.start() and t.group() == key)
+                    while start > 0 and line[start - 1] in " \t": start -= 1
+                    end = token.end()
+                    if line[end:].lstrip(" \t").startswith(","): end = line.index(",", end) + 1
+                    line = line[:start] + line[end:]
+                    if line[start - 1:start] == "\n" and re.match(r"[ \t]*\n", line[start:]):
+                        line = line[:start] + line[start:].split("\n", 1)[1]
+                else:
+                    line = line[:token.start()] + lua(value) + line[token.end():]
+            elif value is not None:
                 brace = mask(line).index("{") + 1
                 line = line[:brace] + ("\n    " if "\n" in line else " ") + f'{key} = {lua(value)},' + line[brace:]
-        text = text[:old.start()] + line + text[old.end():]
-    else:
-        if any(not output or output[1] not in (",", "}") or not output[0].group().startswith(('"', "'")) for _, output in entries):
-            sys.exit(f"Cannot safely identify the monitor in {FILE}; edit it manually.")
-        cur = {"mode": f'{m["width"]}x{m["height"]}@{round(m["refreshRate"])}', "scale": round(m["scale"], 2)}
-        cur.update(changes)
-        line = (f'hl.monitor({{ output = "{m["name"]}", position = "auto", vrr = 0, '
-                + ", ".join(f"{k} = {lua(v)}" for k, v in cur.items()) + " })")
-        text = text.rstrip("\n") + "\n" + line + "\n"
+        return text[:old.start()] + line + text[old.end():]
+    cur = {"mode": f'{m["width"]}x{m["height"]}@{round(m["refreshRate"])}', "scale": round(m["scale"], 2)} if m.get("width") else {}
+    cur.update(changes)
+    line = (f'hl.monitor({{ output = "{m["name"]}", position = "auto", vrr = 0, '
+            + ", ".join(f"{k} = {lua(v)}" for k, v in cur.items() if v is not None) + " })")
+    return text.rstrip("\n") + "\n" + line + "\n"
+
+def save(m, changes):
+    save_many([(m, changes)])
+
+def save_many(edits):
+    text = open(FILE).read() if os.path.exists(FILE) else ""
+    for m, changes in edits:
+        if changes: text = edit(text, m, changes)
+    if os.path.exists(FILE) and text == Path(FILE).read_text(): return
     state = pending()
     first = state is None
     if first:
@@ -131,6 +192,62 @@ def save(m, changes):
     Path(FILE).write_text(text)
     subprocess.run(["hyprctl", "reload"], capture_output=True, check=True)
 
+def label(m):                    # "MSI MP252" rather than "Microstep MSI MP252 PC4T084502460"; laptops: "Built-in display"
+    if m["name"].startswith(("eDP", "LVDS", "DSI")): return "Built-in display"
+    make, model = (m.get("make") or "").strip(), (m.get("model") or "").strip()
+    if model and not re.fullmatch(r"0x[0-9A-Fa-f]+", model):
+        brand = {"microstep": "MSI", "ancor communications inc": "ASUS", "goldstar company ltd": "LG",
+                 "samsung electric company": "Samsung", "dell inc.": "Dell"}.get(make.lower(), make.split(" ")[0])
+        return model if not brand or model.lower().startswith(brand.lower()) else brand + " " + model
+    return " ".join((m.get("description") or m["name"]).split()[:3])
+
+def size(m, text="", mode=None, scale=None, transform=None):   # logical size in the layout
+    keep = saved(text, m) if text else {}
+    if mode is None and not m.get("width") and isinstance(keep.get("mode"), str): mode = keep["mode"]
+    if mode:
+        w, h = (int(v) for v in mode.split("@")[0].split("x"))
+    else:
+        w, h = m.get("width", 0), m.get("height", 0)
+        if not w and m.get("availableModes"): w, h = (int(v) for v in m["availableModes"][0].split("@")[0].split("x"))
+    s = scale or m.get("scale") or keep.get("scale") or 1
+    t = m.get("transform", 0) if transform is None else transform
+    w, h = round(w / s), round(h / s)
+    return (h, w) if t % 2 else (w, h)
+
+def resize(mons, m, changes):
+    # monitors to the right of / below m move with its new edge, so nothing overlaps and no gap opens
+    edits = [(m, changes)]
+    if shown(m, mons):
+        w0, h0 = size(m)
+        w1, h1 = size(m, mode=changes.get("mode"), scale=changes.get("scale"), transform=changes.get("transform"))
+        x, y = m.get("x", 0), m.get("y", 0)
+        for o in mons:
+            if o is m or not shown(o, mons): continue
+            ox, oy = o.get("x", 0), o.get("y", 0)
+            nx = ox + (w1 - w0) if ox >= x + w0 else ox
+            ny = oy + (h1 - h0) if oy >= y + h0 else oy
+            if (nx, ny) != (ox, oy): edits.append((o, {"position": f"{nx}x{ny}"}))
+    save_many(edits)
+
+def layout(mons, m, how):
+    if m.get("disabled") and how == "mirror": sys.exit("Turn this monitor on first.")
+    edits = [(m, {"disabled": None, "mirror": None})]
+    others = [o for o in mons if o["name"] != m["name"]]
+    if how == "extend":          # side by side, left to right in the order they are now; new ones on the right
+        text = open(FILE).read() if os.path.exists(FILE) else ""
+        order = sorted(mons, key=lambda o: (not shown(o, mons), o.get("x", 0), o["name"]))
+        x = 0
+        edits = []
+        for o in order:
+            edits.append((o, {"disabled": None, "mirror": None, "position": f"{x}x0"}))
+            x += size(o, text)[0]
+    elif how == "mirror":
+        edits += [(o, {"disabled": None, "mirror": m["name"]}) for o in others]
+    else:
+        edits[0][1]["position"] = "0x0"
+        edits += [(o, {"disabled": True, "mirror": None}) for o in others]
+    save_many(edits)
+
 def main(a):
     if a == ["recover-boot"]:
         state = pending()
@@ -143,24 +260,69 @@ def main(a):
     if a == ["confirm"]:
         if state: os.unlink(PENDING)
         return
-    m = focused()
-    if a[:1] == ["info"]:
-        i = {k: m[k] for k in ("name", "width", "height", "refreshRate", "scale")}
+    target = None
+    if a[:1] in (["-o"], ["--output"]) and len(a) >= 2: target, a = a[1], a[2:]
+    mons = monitors()
+    m = pick(mons, target)
+    if a[:1] == ["list"]:
+        text = open(FILE).read() if os.path.exists(FILE) else ""
+        out = []
+        # numbers don't change when monitors are moved around: built-in screen first, then by connector name
+        number = {x["name"]: i + 1 for i, x in enumerate(sorted(mons, key=lambda x: (not x["name"].startswith(("eDP", "LVDS", "DSI")), x["name"])))}
+        for x in sorted(mons, key=lambda x: (x.get("disabled", False), x.get("x", 0), x.get("y", 0), x["name"])):
+            w, h = size(x, text)
+            out.append({"name": x["name"], "label": label(x), "number": number[x["name"]], "x": x.get("x", 0), "y": x.get("y", 0),
+                        "width": x.get("width", 0), "height": x.get("height", 0), "refreshRate": x.get("refreshRate", 0),
+                        "scale": x.get("scale", 1), "rotation": 90 * (x.get("transform", 0) % 4),
+                        "logicalWidth": w, "logicalHeight": h, "enabled": not x.get("disabled", False),
+                        "mirrorOf": mirror_of(x, mons), "focused": bool(x.get("focused")) and not x.get("disabled")})
+        print(json.dumps(out))
+    elif a[:1] == ["info"]:
+        i = {k: m.get(k, 0) for k in ("name", "width", "height", "refreshRate", "scale")}
         i["confirmSeconds"] = max(0, math.ceil(state["deadline"] - time.time())) if state else 0
         i["hdrSupported"] = m.get("hardwareDetails", {}).get("hdr", False)
         i["hdr"] = m.get("colorManagementPreset", "") in ("hdr", "hdredid")
         i["sdr"] = round(m.get("sdrMaxLuminance", 80))
+        i["enabled"] = not m.get("disabled", False)
+        i["mirrorOf"] = mirror_of(m, mons)
+        i["rotation"] = 90 * (m.get("transform", 0) % 4)
+        i["label"] = label(m)
+        i["count"] = len(mons)
         print(json.dumps(i))
     elif a[:1] == ["rates"]:  print("\n".join(map(str, rates(m))))
     elif a[:1] == ["modes"]:  print(json.dumps(modes(m)))
     elif a[:1] == ["scales"]: print("\n".join(map(str, scales(m))))
     elif a[:2] == ["set", "mode"] and len(a) == 3:
         if not re.fullmatch(r"[1-9]\d*x[1-9]\d*@\d+(?:\.\d+)?", a[2]): sys.exit("Invalid mode")
-        save(m, {"mode": a[2]})
+        resize(mons, m, {"mode": a[2]})
     elif a[:2] == ["set", "scale"] and len(a) == 3:
         scale = float(a[2])
         if not math.isfinite(scale) or not 0.25 <= scale <= 4: sys.exit("Invalid scale")
-        save(m, {"scale": scale})
+        resize(mons, m, {"scale": scale})
+    elif a[:2] == ["set", "rotation"] and a[2:] in (["0"], ["90"], ["180"], ["270"]):
+        resize(mons, m, {"transform": int(a[2]) // 90})
+    elif a[:2] == ["set", "position"] and len(a) == 3:
+        if not re.fullmatch(r"-?\d+x-?\d+", a[2]): sys.exit("Invalid position")
+        save(m, {"position": a[2]})
+    elif a[0:1] == ["arrange"] and len(a) > 1:
+        edits = []
+        for arg in a[1:]:
+            name, _, pos = arg.partition("=")
+            if not re.fullmatch(r"-?\d+x-?\d+", pos): sys.exit("Invalid position " + arg)
+            edits.append((pick(mons, name), {"position": pos}))
+        save_many(edits)
+    elif a[:2] == ["set", "enabled"] and a[2:] in (["on"], ["off"]):
+        if a[2] == "off" and not any(shown(o, mons) for o in mons if o["name"] != m["name"]):
+            sys.exit("This is the only monitor that is on.")
+        save(m, {"disabled": True} if a[2] == "off" else {"disabled": None})
+    elif a[:2] == ["set", "mirror"] and len(a) == 3:
+        if a[2] == "none": save(m, {"mirror": None}); return
+        src = pick(mons, a[2])
+        if src["name"] == m["name"] or not shown(src, mons): sys.exit("Choose another monitor that is on.")
+        if not any(shown(o, mons) for o in mons if o["name"] != m["name"]): sys.exit("Nothing left to mirror.")
+        save(m, {"mirror": src["name"], "disabled": None})
+    elif a[:1] == ["layout"] and a[1:] in (["extend"], ["mirror"], ["only"]):
+        layout(mons, m, a[1])
     elif a[:2] == ["set", "hdr"] and a[2:] in (["on"], ["off"]):
         if a[2] == "on" and not m.get("hardwareDetails", {}).get("hdr", False):
             sys.exit("This monitor does not report HDR support.")
